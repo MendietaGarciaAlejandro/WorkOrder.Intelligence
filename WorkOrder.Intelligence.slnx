@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="WorkOrder.Api/WorkOrder.Api.csproj" />
+  <Project Path="WorkOrder.Web/WorkOrder.Web.csproj" />
+</Solution>

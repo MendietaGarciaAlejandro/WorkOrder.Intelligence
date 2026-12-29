@@ -30,7 +30,18 @@ docker compose up -d postgres
 docker compose ps
 ```
 
-Cambia la contraseña de ejemplo antes de arrancar. La base `workorder_intelligence` se crea en el primer inicio del volumen. Para detener el contenedor sin borrar los datos, usa `docker compose down`. El volumen es independiente del PostgreSQL compartido anterior en el puerto 5432; sus datos no se migran automáticamente. El proyecto se encuentra en fase de diseño y todavía no incluye la aplicación ejecutable.
+Cambia la contraseña de ejemplo antes de arrancar. La base `workorder_intelligence` se crea en el primer inicio del volumen. Para detener el contenedor sin borrar los datos, usa `docker compose down`. El volumen es independiente del PostgreSQL compartido anterior en el puerto 5432; sus datos no se migran automáticamente.
+
+## Inicio de la aplicación
+
+Con el SDK de .NET 10 instalado, desde este directorio y en dos terminales:
+
+```powershell
+dotnet run --project WorkOrder.Api --launch-profile http
+dotnet run --project WorkOrder.Web --launch-profile http
+```
+
+La interfaz está en `http://localhost:5296` y la comprobación básica de la API en `http://localhost:5282/api/estado`. La solución inicial solo incluye estas bases: aún no conecta con PostgreSQL ni permite registrar avisos, analizar con Claude o gestionar órdenes. La comprobación de la API no verifica la disponibilidad de la base de datos.
 
 ## Configuración orientativa
 
