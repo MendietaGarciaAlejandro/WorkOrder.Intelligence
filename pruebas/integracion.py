@@ -27,6 +27,9 @@ class ProveedorSimulado(BaseHTTPRequestHandler):
     respuesta = RESPUESTA
     solicitudes = []
     estado = 200
+    estados = []
+    reintentar_tras = None
+    demora = 0
 
     def do_POST(self):
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
@@ -42,12 +45,20 @@ class ProveedorSimulado(BaseHTTPRequestHandler):
         else:
             cuerpo = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.solicitudes.append(cuerpo)
-        contenido = json.dumps({"content": [{"type": "text", "text": json.dumps(self.respuesta)}]}).encode()
-        self.send_response(self.estado)
+        if self.demora:
+            time.sleep(self.demora)
+        contenido = json.dumps({"content": [{"type": "text", "text": json.dumps(self.respuesta)}],
+                                "usage": {"input_tokens": 400, "output_tokens": 200}}).encode()
+        self.send_response(self.estados.pop(0) if self.estados else self.estado)
+        if self.reintentar_tras is not None:
+            self.send_header("Retry-After", str(self.reintentar_tras))
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(contenido)))
-        self.end_headers()
-        self.wfile.write(contenido)
+        try:
+            self.end_headers()
+            self.wfile.write(contenido)
+        except (BrokenPipeError, ConnectionError):
+            pass
 
     def log_message(self, formato, *argumentos):
         pass
@@ -85,7 +96,12 @@ class Integracion(unittest.TestCase):
             "Demo__Usuarios__otro__Clave": "otro", "Demo__Usuarios__otro__Tenant": "DEMO-OTRO",
             "Demo__Usuarios__otro__Planta": "BCN-01", "Demo__Usuarios__otro__Rol": "Responsable",
             "Anthropic__ApiKey": "simulada", "Anthropic__Model": "simulado",
-            "Anthropic__ApiVersion": "2026-10-21", "Anthropic__DireccionPruebas": "http://127.0.0.1:55829/"
+            "Anthropic__ApiVersion": "2026-10-21", "Anthropic__DireccionPruebas": "http://127.0.0.1:55829/",
+            "Anthropic__TimeoutSeconds": "3", "Anthropic__AnalisisPorMinuto": "30",
+            "Anthropic__MaxTokens": "9000", "Anthropic__Habilitado": "true",
+            "Pricing__InputUsdPerMillion": "1", "Pricing__OutputUsdPerMillion": "2",
+            "Demo__Usuarios__limite__Clave": "limite", "Demo__Usuarios__limite__Tenant": "DEMO-LIMITE",
+            "Demo__Usuarios__limite__Planta": "TEST", "Demo__Usuarios__limite__Rol": "Tecnico"
         })
         ejecutable = RAIZ / "WorkOrder.Api" / "bin" / "Debug" / "net10.0" / "WorkOrder.Api.dll"
         cls.proceso = subprocess.Popen([DOTNET, str(ejecutable)], cwd=RAIZ / "WorkOrder.Api", env=entorno,
@@ -111,6 +127,10 @@ class Integracion(unittest.TestCase):
     def setUp(self):
         ProveedorSimulado.respuesta = RESPUESTA
         ProveedorSimulado.estado = 200
+        ProveedorSimulado.estados = []
+        ProveedorSimulado.reintentar_tras = None
+        ProveedorSimulado.demora = 0
+        ProveedorSimulado.solicitudes.clear()
 
     def nuevo_aviso(self, codigo="PH-03"):
         estado, resultado = solicitar("POST", "/api/avisos", {"codigoActivo": codigo, "descripcion": "Pérdida de presión en la prensa."})
@@ -128,6 +148,7 @@ class Integracion(unittest.TestCase):
         self.assertEqual("Borrador", orden["estado"])
         self.assertEqual(1, orden["activoId"])
         self.assertEqual("json_schema", ProveedorSimulado.solicitudes[-1]["output_config"]["format"]["type"])
+        self.assertEqual(4096, ProveedorSimulado.solicitudes[-1]["max_tokens"])
         self.assertEqual(409, solicitar("POST", f"/api/avisos/{aviso}/analizar")[0])
         ruta = f'/api/ordenes/{orden["id"]}'
         self.assertEqual(403, solicitar("POST", ruta + "/aprobar", {}, "tecnico")[0])
@@ -138,6 +159,8 @@ class Integracion(unittest.TestCase):
         estado, consulta = solicitar("GET", f"/api/avisos/{aviso}")
         self.assertEqual("Aprobada", consulta["orden"]["estado"])
         self.assertEqual("Revisión solicitada", consulta["orden"]["resumen"])
+        self.assertEqual("triaje-1", consulta["trazabilidad"]["versionPrompt"])
+        self.assertEqual(0.0008, consulta["trazabilidad"]["costeEstimadoUsd"])
         siguiente = self.nuevo_aviso()
         historial = solicitar("POST", f"/api/avisos/{siguiente}/analizar")[1]["historial"]
         self.assertTrue(any(x["id"] == orden["id"] for x in historial))
@@ -156,9 +179,46 @@ class Integracion(unittest.TestCase):
         aviso = self.nuevo_aviso()
         ProveedorSimulado.estado = 429
         self.assertEqual(429, solicitar("POST", f"/api/avisos/{aviso}/analizar")[0])
+        self.assertEqual(2, len(ProveedorSimulado.solicitudes))
         ProveedorSimulado.estado = 503
         self.assertEqual(502, solicitar("POST", f"/api/avisos/{aviso}/analizar")[0])
+        self.assertEqual(4, len(ProveedorSimulado.solicitudes))
         self.assertIsNone(solicitar("GET", f"/api/avisos/{aviso}")[1]["orden"])
+
+    def test_recupera_tras_un_fallo_transitorio(self):
+        aviso = self.nuevo_aviso()
+        ProveedorSimulado.estados = [503, 200]
+        estado, resultado = solicitar("POST", f"/api/avisos/{aviso}/analizar")
+        self.assertEqual(200, estado)
+        self.assertEqual("Borrador", resultado["orden"]["estado"])
+        self.assertEqual(2, len(ProveedorSimulado.solicitudes))
+
+    def test_respeta_espera_superior_al_plazo(self):
+        aviso = self.nuevo_aviso()
+        ProveedorSimulado.estado = 429
+        ProveedorSimulado.reintentar_tras = 60
+        self.assertEqual(429, solicitar("POST", f"/api/avisos/{aviso}/analizar")[0])
+        self.assertEqual(1, len(ProveedorSimulado.solicitudes))
+
+    def test_plazo_agotado_no_crea_borrador(self):
+        aviso = self.nuevo_aviso()
+        ProveedorSimulado.demora = 4
+        self.assertEqual(504, solicitar("POST", f"/api/avisos/{aviso}/analizar")[0])
+        self.assertEqual(1, len(ProveedorSimulado.solicitudes))
+        self.assertIsNone(solicitar("GET", f"/api/avisos/{aviso}")[1]["orden"])
+
+    def test_limite_por_tenant(self):
+        estado, alta = solicitar("POST", "/api/avisos", {"descripcion": "Equipo ficticio"}, "limite")
+        self.assertEqual(201, estado)
+        ruta = f'/api/avisos/{alta["id"]}/analizar'
+        for _ in range(30):
+            self.assertEqual(422, solicitar("POST", ruta, clave="limite")[0])
+        estado, resultado = solicitar("POST", ruta, clave="limite")
+        self.assertEqual(429, estado)
+        self.assertIn("límite", resultado["error"])
+        self.assertEqual(30, len(ProveedorSimulado.solicitudes))
+        aviso = self.nuevo_aviso()
+        self.assertEqual(200, solicitar("POST", f"/api/avisos/{aviso}/analizar")[0])
 
     def test_activo_desconocido_y_respuesta_invalida(self):
         aviso = self.nuevo_aviso("NO-EXISTE")

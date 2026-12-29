@@ -45,6 +45,14 @@ Cada caso debe tener etiquetas esperadas revisadas manualmente: categoría, prio
 
 ## Resultados
 
+El conjunto reproducible de P1 está en [samples/evaluacion-p1.csv](../samples/evaluacion-p1.csv). Arranca la API con una base dedicada, las dos credenciales de demo asociadas a `DEMO-METAL/MAD-01` y `DEMO-OTRO/BCN-01`, y una cuota de al menos 25 análisis por minuto. Configura `EVAL_CLAVE_METAL` y `EVAL_CLAVE_OTRO` en la terminal de evaluación. Con el proveedor real, la ejecución puede generar cargos.
+
+```powershell
+python pruebas/evaluar.py --puerto 5282 --salida "$env:TEMP/workorder-evaluacion-p1.json"
+```
+
+El JSON incluye comparaciones exactas de categoría, prioridad, impacto y decisión de flujo. Revisa manualmente los síntomas, los datos faltantes y las afirmaciones no respaldadas por el aviso, ya que el texto admite paráfrasis.
+
 Guardar en `docs/evaluation/results.md` fecha, model ID, versión API, prompt version, dataset hash, configuración, métricas y ejemplos de error. No presentar accuracy ni ahorro de tiempo sin medirlo.
 
 ## Aceptación del prototipo

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using WorkOrder.Api.Analisis;
 using WorkOrder.Api.Datos;
@@ -8,6 +9,14 @@ using WorkOrder.Api.Datos;
 var constructor = WebApplication.CreateBuilder(args);
 var cadena = constructor.Configuration.GetConnectionString("WorkOrder");
 constructor.Services.AddDbContext<BaseDatos>(opciones => opciones.UseNpgsql(cadena));
+var analisisPorMinuto = Math.Clamp(constructor.Configuration.GetValue("Anthropic:AnalisisPorMinuto", 10), 1, 60);
+constructor.Services.AddSingleton(PartitionedRateLimiter.Create<string, string>(tenant =>
+    RateLimitPartition.GetFixedWindowLimiter(tenant, _ => new FixedWindowRateLimiterOptions
+    {
+        PermitLimit = analisisPorMinuto,
+        Window = TimeSpan.FromMinutes(1),
+        QueueLimit = 0
+    })));
 constructor.Services.AddHttpClient<IProveedorAnalisis, ProveedorAnthropic>(cliente =>
 {
     var direccionPruebas = constructor.Configuration["Anthropic:DireccionPruebas"];
@@ -15,7 +24,7 @@ constructor.Services.AddHttpClient<IProveedorAnalisis, ProveedorAnthropic>(clien
     if (direccionPruebas is not null && (!constructor.Environment.IsDevelopment() || !direccion.IsLoopback))
         throw new InvalidOperationException("La dirección de pruebas solo está permitida en desarrollo y en el equipo local.");
     cliente.BaseAddress = direccion;
-    cliente.Timeout = TimeSpan.FromSeconds(constructor.Configuration.GetValue("Anthropic:TimeoutSeconds", 45));
+    cliente.Timeout = Timeout.InfiniteTimeSpan;
 });
 var aplicacion = constructor.Build();
 
@@ -57,20 +66,38 @@ api.MapGet("/avisos/{id:guid}", async (Guid id, HttpContext contexto, BaseDatos 
     var usuario = ObtenerUsuario(contexto);
     var aviso = await db.Avisos.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.Tenant == usuario.Tenant && x.Planta == usuario.Planta, ct);
     if (aviso is null) return Results.NotFound();
+    var guardado = AnalisisGuardado.Leer(aviso.AnalisisJson);
     var orden = await db.Ordenes.AsNoTracking().SingleOrDefaultAsync(x => x.AvisoId == id && x.Tenant == usuario.Tenant && x.Planta == usuario.Planta, ct);
     var historial = orden is null ? [] : await db.Ordenes.AsNoTracking()
         .Where(x => x.Tenant == usuario.Tenant && x.Planta == usuario.Planta && x.ActivoId == orden.ActivoId && x.Id != orden.Id)
         .OrderByDescending(x => x.CreadoEn).Take(5).Select(x => new { x.Id, x.Resumen, x.Estado, x.CreadoEn }).ToListAsync(ct);
     return Results.Ok(new { aviso.Id, aviso.Descripcion, aviso.CodigoActivo, aviso.Estado, aviso.CreadoEn,
-        Analisis = aviso.AnalisisJson is null ? null : JsonSerializer.Deserialize<Analisis>(aviso.AnalisisJson), Orden = orden, Historial = historial });
+        Analisis = guardado?.Analisis, Orden = orden, Historial = historial,
+        Trazabilidad = aviso.AnalisisJson is null ? null : new
+        {
+            aviso.Modelo, aviso.TokensEntrada, aviso.TokensSalida, aviso.LatenciaMs,
+            VersionPrompt = guardado?.VersionPrompt, CosteEstimadoUsd = guardado?.CosteEstimadoUsd
+        } });
 });
 
-api.MapPost("/avisos/{id:guid}/analizar", async (Guid id, HttpContext contexto, BaseDatos db, IProveedorAnalisis proveedor, CancellationToken ct) =>
+api.MapPost("/avisos/{id:guid}/analizar", async (Guid id, HttpContext contexto, BaseDatos db, IProveedorAnalisis proveedor,
+    PartitionedRateLimiter<string> limite, IConfiguration configuracion, CancellationToken ct) =>
 {
     var usuario = ObtenerUsuario(contexto);
     var aviso = await db.Avisos.SingleOrDefaultAsync(x => x.Id == id && x.Tenant == usuario.Tenant && x.Planta == usuario.Planta, ct);
     if (aviso is null) return Results.NotFound();
     if (await db.Ordenes.AnyAsync(x => x.AvisoId == id, ct)) return Results.Conflict(new { error = "El aviso ya tiene una orden." });
+    if (!configuracion.GetValue("Anthropic:Habilitado", true))
+        return Results.Json(new { error = "El análisis remoto está desactivado." }, statusCode: 503);
+
+    using var permiso = limite.AttemptAcquire(usuario.Tenant);
+    if (!permiso.IsAcquired)
+    {
+        if (permiso.TryGetMetadata(MetadataName.RetryAfter, out var espera))
+            contexto.Response.Headers.RetryAfter = Math.Ceiling(espera.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Results.Json(new { error = "Se ha alcanzado el límite de análisis del tenant." }, statusCode: 429);
+    }
+
     ResultadoAnalisis resultado;
     try { resultado = await proveedor.AnalizarAsync(aviso.Descripcion, aviso.CodigoActivo, ct); }
     catch (ErrorProveedor error) { return Results.Json(new { error = error.Message }, statusCode: error.Estado); }
@@ -78,7 +105,7 @@ api.MapPost("/avisos/{id:guid}/analizar", async (Guid id, HttpContext contexto, 
     if (!analisis.EsValido()) return Results.UnprocessableEntity(new { error = "El análisis recibido no es válido." });
     var codigo = aviso.CodigoActivo ?? analisis.CodigoActivo;
     var activo = codigo is null ? null : await db.Activos.SingleOrDefaultAsync(x => x.Tenant == usuario.Tenant && x.Planta == usuario.Planta && x.Codigo == codigo, ct);
-    aviso.AnalisisJson = JsonSerializer.Serialize(analisis);
+    aviso.AnalisisJson = JsonSerializer.Serialize(new AnalisisGuardado(analisis, resultado.VersionPrompt, resultado.CosteEstimadoUsd));
     aviso.Modelo = resultado.Modelo;
     aviso.TokensEntrada = resultado.TokensEntrada;
     aviso.TokensSalida = resultado.TokensSalida;

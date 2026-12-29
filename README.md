@@ -86,11 +86,17 @@ Anthropic__Model=<modelo-disponible-en-tu-cuenta>
 Anthropic__ApiVersion=2026-10-21
 Anthropic__MaxTokens=1200
 Anthropic__TimeoutSeconds=45
+Anthropic__AnalisisPorMinuto=10
+Anthropic__Habilitado=true
 Pricing__InputUsdPerMillion=<precio-vigente>
 Pricing__OutputUsdPerMillion=<precio-vigente>
 ```
 
 La versión de API y el modelo son configurables: verificar los valores vigentes en la documentación oficial al empezar. No guardar la API key en Git ni en el navegador.
+
+`Anthropic__TimeoutSeconds` fija el plazo total de la llamada, incluido el posible reintento. La API reintenta una vez ante un 429 o un 5xx y respeta `Retry-After` cuando cabe en ese plazo. Si el proveedor agota el plazo, la API devuelve un 504.
+
+La cuota local cuenta solicitudes de análisis por tenant y por ventana de un minuto en cada instancia de la API. Un análisis puede generar hasta dos llamadas por el reintento. El límite configurable de salida admite hasta 4096 tokens y los avisos admiten hasta 4000 caracteres. Pon `Anthropic__Habilitado=false` para desactivar las llamadas. La consulta del aviso devuelve el modelo, la versión del prompt, los tokens, la latencia y el coste estimado. El coste requiere ambas tarifas en USD por millón de tokens y el uso informado por el proveedor.
 
 ## Flujo principal
 
