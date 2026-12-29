@@ -1,6 +1,182 @@
 @page "/"
+@rendermode InteractiveServer
+@using System.Net.Http.Json
+@using System.Text.Json.Nodes
+@inject IHttpClientFactory Clientes
 
 <PageTitle>Inicio | WorkOrder Intelligence</PageTitle>
-<h1>WorkOrder Intelligence</h1>
-<p>Preparaci?n asistida de ?rdenes de trabajo a partir de avisos de mantenimiento.</p>
-<p>La aplicaci?n est? en desarrollo. El registro de avisos y la revisi?n de borradores estar?n disponibles en pr?ximas fases.</p>
+<h1>Registro de avisos</h1>
+<p>Utiliza datos ficticios. El análisis es una sugerencia y requiere revisión humana.</p>
+
+<label for="codigo">Código del activo (opcional)</label>
+<input id="codigo" class="form-control mb-2" @bind="codigo" maxlength="80" />
+<label for="descripcion">Descripción del aviso</label>
+<textarea id="descripcion" class="form-control mb-2" @bind="descripcion" maxlength="4000" rows="4"></textarea>
+<button class="btn btn-primary" @onclick="Registrar" disabled="@ocupado">Registrar aviso</button>
+
+<h2 class="mt-4">Consultar un aviso guardado</h2>
+<label for="identificador">Identificador del aviso</label>
+<input id="identificador" class="form-control mb-2" @bind="identificador" />
+<button class="btn btn-outline-primary" @onclick="Consultar" disabled="@ocupado">Consultar</button>
+
+@if (avisoId != Guid.Empty)
+{
+    <p class="mt-3">Aviso registrado: @avisoId</p>
+    @if (ordenId == Guid.Empty)
+    {
+        <button class="btn btn-secondary" @onclick="Analizar" disabled="@ocupado">Analizar aviso</button>
+    }
+}
+@if (!string.IsNullOrEmpty(mensaje))
+{
+    <p class="mt-3" role="status">@mensaje</p>
+}
+@if (analisis is not null)
+{
+    <h2 class="mt-4">Análisis sugerido</h2>
+    <p>Categoría: @Traducir(analisis["category"]?.ToString()) · Prioridad: @Traducir(analisis["suggestedPriority"]?.ToString()) · Impacto: @Traducir(analisis["productionImpact"]?.ToString())</p>
+    <p>Síntomas: @Lista("symptoms")</p>
+    <p>Observaciones: @Lista("observations")</p>
+    <p>Información faltante: @Lista("missingInformation")</p>
+}
+@if (ordenId != Guid.Empty)
+{
+    <h2 class="mt-4">Orden: @estadoOrden</h2>
+    @if (estadoOrden == "Borrador")
+    {
+    <label for="resumen">Resumen</label>
+    <textarea id="resumen" class="form-control mb-2" @bind="resumen" maxlength="1000"></textarea>
+    <label for="prioridad">Prioridad sugerida</label>
+    <select id="prioridad" class="form-select mb-2" @bind="prioridad">
+        <option value="unknown">Sin determinar</option><option value="low">Baja</option>
+        <option value="medium">Media</option><option value="high">Alta</option><option value="urgent">Urgente</option>
+    </select>
+    <button class="btn btn-outline-primary" @onclick="Guardar" disabled="@ocupado">Guardar cambios</button>
+    <p>Guarda los cambios antes de aprobar o rechazar.</p>
+    <button class="btn btn-success" @onclick='() => Decidir("aprobar")' disabled="@ocupado">Aprobar</button>
+    <label class="mt-2" for="motivo">Motivo del rechazo</label>
+    <input id="motivo" class="form-control mb-2" @bind="motivo" maxlength="1000" />
+    <button class="btn btn-outline-danger" @onclick='() => Decidir("rechazar")' disabled="@ocupado">Rechazar</button>
+    }
+    else { <p>@resumen · Prioridad: @Traducir(prioridad)</p> }
+    <h3 class="mt-3">Historial del activo</h3>
+    @if (historial is null || historial.Count == 0) { <p>No hay órdenes anteriores.</p> }
+    else { <ul>@foreach (var elemento in historial) { <li>@elemento?["resumen"] — @elemento?["estado"]</li> }</ul> }
+}
+
+@code {
+    private string? codigo;
+    private string descripcion = "";
+    private string resumen = "";
+    private string prioridad = "unknown";
+    private string motivo = "";
+    private string identificador = "";
+    private string estadoOrden = "";
+    private string? mensaje;
+    private bool ocupado;
+    private Guid avisoId;
+    private Guid ordenId;
+    private JsonNode? analisis;
+    private JsonArray? historial;
+
+    private string Lista(string propiedad) => analisis?[propiedad] is JsonArray lista ? string.Join(", ", lista.Select(x => x?.ToString())) : "";
+    private static string Traducir(string? valor) => valor switch
+    {
+        "hydraulic_system" => "Sistema hidráulico", "electrical" => "Eléctrica", "mechanical" => "Mecánica",
+        "pneumatic" => "Neumática", "sensor_control" => "Sensores y control", "unknown" => "Sin determinar",
+        "low" => "Baja", "medium" => "Media", "high" => "Alta", "urgent" => "Urgente",
+        "none_reported" => "No comunicado", "reduced_capacity" => "Capacidad reducida", "stopped" => "Parada",
+        _ => valor ?? "Sin determinar"
+    };
+
+    private async Task Registrar()
+    {
+        ocupado = true;
+        try
+        {
+            using var respuesta = await Clientes.CreateClient("api").PostAsJsonAsync("api/avisos", new { codigoActivo = codigo, descripcion });
+            var datos = await Leer(respuesta);
+            if (respuesta.IsSuccessStatusCode && Guid.TryParse(datos?["id"]?.ToString(), out var id))
+            {
+                avisoId = id; identificador = id.ToString(); ordenId = Guid.Empty; analisis = null; historial = null; mensaje = "Aviso guardado.";
+            }
+        }
+        catch (HttpRequestException) { mensaje = "No se puede conectar con la API."; }
+        finally { ocupado = false; }
+    }
+
+    private async Task Consultar()
+    {
+        if (!Guid.TryParse(identificador, out var id)) { mensaje = "Indica un identificador de aviso válido."; return; }
+        ocupado = true;
+        try
+        {
+            using var respuesta = await Clientes.CreateClient("api").GetAsync($"api/avisos/{id}");
+            var datos = await Leer(respuesta);
+            if (!respuesta.IsSuccessStatusCode) return;
+            avisoId = id; descripcion = datos?["descripcion"]?.ToString() ?? ""; codigo = datos?["codigoActivo"]?.ToString();
+            analisis = datos?["analisis"]; historial = datos?["historial"] as JsonArray;
+            ordenId = Guid.TryParse(datos?["orden"]?["id"]?.ToString(), out var orden) ? orden : Guid.Empty;
+            resumen = datos?["orden"]?["resumen"]?.ToString() ?? "";
+            prioridad = datos?["orden"]?["prioridad"]?.ToString() ?? "unknown";
+            estadoOrden = datos?["orden"]?["estado"]?.ToString() ?? "";
+            mensaje = "Aviso recuperado.";
+        }
+        catch (HttpRequestException) { mensaje = "No se puede conectar con la API."; }
+        finally { ocupado = false; }
+    }
+
+    private async Task Analizar()
+    {
+        ocupado = true;
+        try
+        {
+            using var respuesta = await Clientes.CreateClient("api").PostAsync($"api/avisos/{avisoId}/analizar", null);
+            var datos = await Leer(respuesta);
+            analisis = datos?["analisis"];
+            if (respuesta.IsSuccessStatusCode && Guid.TryParse(datos?["orden"]?["id"]?.ToString(), out var id))
+            {
+                ordenId = id; estadoOrden = "Borrador"; resumen = datos?["orden"]?["resumen"]?.ToString() ?? "";
+                prioridad = datos?["orden"]?["prioridad"]?.ToString() ?? "unknown";
+                historial = datos?["historial"] as JsonArray; mensaje = "Borrador creado. Revisa los datos antes de decidir.";
+            }
+        }
+        catch (HttpRequestException) { mensaje = "No se puede conectar con la API."; }
+        finally { ocupado = false; }
+    }
+
+    private async Task Guardar()
+    {
+        ocupado = true;
+        try
+        {
+            using var respuesta = await Clientes.CreateClient("api").PutAsJsonAsync($"api/ordenes/{ordenId}", new { resumen, prioridad });
+            await Leer(respuesta);
+            if (respuesta.IsSuccessStatusCode) mensaje = "Cambios guardados.";
+        }
+        catch (HttpRequestException) { mensaje = "No se puede conectar con la API."; }
+        finally { ocupado = false; }
+    }
+
+    private async Task Decidir(string accion)
+    {
+        ocupado = true;
+        try
+        {
+            using var respuesta = await Clientes.CreateClient("api").PostAsJsonAsync($"api/ordenes/{ordenId}/{accion}", new { motivo });
+            await Leer(respuesta);
+            if (respuesta.IsSuccessStatusCode) { estadoOrden = accion == "aprobar" ? "Aprobada" : "Rechazada"; mensaje = $"Orden {estadoOrden.ToLowerInvariant()}."; }
+        }
+        catch (HttpRequestException) { mensaje = "No se puede conectar con la API."; }
+        finally { ocupado = false; }
+    }
+
+    private async Task<JsonNode?> Leer(HttpResponseMessage respuesta)
+    {
+        var texto = await respuesta.Content.ReadAsStringAsync();
+        JsonNode? datos = null;
+        try { if (!string.IsNullOrWhiteSpace(texto)) datos = JsonNode.Parse(texto); } catch (System.Text.Json.JsonException) { }
+        if (!respuesta.IsSuccessStatusCode) mensaje = datos?["error"]?.ToString() ?? $"La solicitud no se ha completado ({(int)respuesta.StatusCode}).";
+        return datos;
+    }
+}

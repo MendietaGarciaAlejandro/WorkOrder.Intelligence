@@ -15,13 +15,13 @@ Demostrar que un LLM externo puede extraer y clasificar información empresarial
 - EF Core + Npgsql + PostgreSQL.
 - Anthropic Messages API mediante `HttpClient` tipado.
 - Structured Outputs (`output_config.format` con JSON Schema).
-- xUnit y pruebas de integración.
+- Pruebas de integración con Python y PostgreSQL.
 
 El identificador del modelo Claude debe ser configuración (`Anthropic__Model`) y comprobarse contra los modelos disponibles para la cuenta al implementar. No fijar en código un modelo de ejemplo de documentación.
 
 ## Base de datos local
 
-Este repositorio incluye un PostgreSQL independiente, publicado solo en `127.0.0.1:5434`. Requiere Docker Desktop con el motor Linux activo. Desde la raíz del repositorio:
+Este proyecto incluye un PostgreSQL independiente, publicado solo en `127.0.0.1:5434`. Requiere Docker Desktop con el motor Linux activo. Desde el directorio `WorkOrder.Intelligence`:
 
 ```powershell
 Copy-Item .env.example .env
@@ -34,14 +34,48 @@ Cambia la contraseña de ejemplo antes de arrancar. La base `workorder_intellige
 
 ## Inicio de la aplicación
 
-Con el SDK de .NET 10 instalado, desde este directorio y en dos terminales:
+Con el SDK de .NET 10 instalado, desde este directorio configura los secretos locales. Cambia las contraseñas y usa un modelo disponible en tu cuenta de Anthropic:
 
 ```powershell
+dotnet user-secrets set --project WorkOrder.Api "ConnectionStrings:WorkOrder" "Host=localhost;Port=5434;Database=workorder_intelligence;Username=industrial_ai;Password=TU_PASSWORD_POSTGRES"
+dotnet user-secrets set --project WorkOrder.Api "Anthropic:ApiKey" "TU_CLAVE_ANTHROPIC"
+dotnet user-secrets set --project WorkOrder.Api "Anthropic:Model" "TU_MODELO"
+dotnet user-secrets set --project WorkOrder.Api "Anthropic:ApiVersion" "2026-10-21"
+dotnet user-secrets set --project WorkOrder.Api "Demo:Usuarios:responsable:Clave" "UNA_CLAVE_LOCAL_LARGA_Y_UNICA"
+dotnet user-secrets set --project WorkOrder.Api "Demo:Usuarios:responsable:Tenant" "DEMO-METAL"
+dotnet user-secrets set --project WorkOrder.Api "Demo:Usuarios:responsable:Planta" "MAD-01"
+dotnet user-secrets set --project WorkOrder.Api "Demo:Usuarios:responsable:Rol" "Responsable"
+dotnet user-secrets set --project WorkOrder.Web "Api:ClaveDemo" "UNA_CLAVE_LOCAL_LARGA_Y_UNICA"
+```
+
+En la primera ejecución de una base vacía, activa la creación del esquema y los activos ficticios para la terminal de la API. `EnsureCreated` no migra esquemas existentes; no lo uses como mecanismo de actualización de una base con datos.
+
+```powershell
+$env:Demo__InicializarBaseDatos = "true"
 dotnet run --project WorkOrder.Api --launch-profile http
+```
+
+En otra terminal:
+
+```powershell
 dotnet run --project WorkOrder.Web --launch-profile http
 ```
 
-La interfaz está en `http://localhost:5296` y la comprobación básica de la API en `http://localhost:5282/api/estado`. La solución inicial solo incluye estas bases: aún no conecta con PostgreSQL ni permite registrar avisos, analizar con Claude o gestionar órdenes. La comprobación de la API no verifica la disponibilidad de la base de datos.
+La interfaz está en `http://localhost:5296` y la comprobación básica de la API en `http://localhost:5282/api/estado`. Esta comprobación no verifica la disponibilidad de la base de datos. Para revisar una orden, edita y guarda sus datos antes de aprobarla o rechazarla.
+
+Las claves de demo identifican al usuario y su tenant, planta y rol mediante configuración del servidor; la interfaz utiliza una sola identidad de demo compartida. Es un mecanismo exclusivamente local: no proporciona inicio de sesión individual ni protege frente a otros usuarios con acceso a la interfaz. No publiques estos servicios ni los utilices con datos reales. Para múltiples usuarios o producción se necesita autenticación y autorización individuales.
+
+## Pruebas de integración
+
+Compila primero la solución y proporciona una base PostgreSQL **dedicada a pruebas**. El script inicia la API y simula Anthropic en el equipo local; crea tablas y datos en esa base y no los elimina. No utiliza una clave real ni realiza llamadas facturables.
+
+```powershell
+dotnet build WorkOrder.Intelligence.slnx
+$env:CADENA_PRUEBAS = "Host=localhost;Port=PUERTO;Database=BASE_DE_PRUEBAS;Username=USUARIO;Password=PASSWORD"
+python pruebas/integracion.py
+```
+
+El script necesita que los puertos locales 55828 y 55829 estén libres. Cubre registro, validación, aislamiento, respuesta inválida, borrador, edición, aprobación y rechazo. La compatibilidad con el modelo y la cuenta reales de Anthropic requiere una prueba adicional con credenciales reales.
 
 ## Configuración orientativa
 
@@ -68,7 +102,7 @@ La versión de API y el modelo son configurables: verificar los valores vigentes
 6. Backend recupera historial de mantenimiento desde PostgreSQL.
 7. Se crea un borrador de orden de trabajo.
 8. Responsable revisa, corrige, aprueba o rechaza.
-9. Backend registra auditoría, tokens y latencia.
+9. Backend registra auditoría, tokens y latencia cuando están disponibles.
 
 ## Criterios de aceptación
 
