@@ -19,10 +19,23 @@ Demostrar que un LLM externo puede extraer y clasificar información empresarial
 
 El identificador del modelo Claude debe ser configuración (`Anthropic__Model`) y comprobarse contra los modelos disponibles para la cuenta al implementar. No fijar en código un modelo de ejemplo de documentación.
 
+## Base de datos local
+
+Este repositorio incluye un PostgreSQL independiente, publicado solo en `127.0.0.1:5434`. Requiere Docker Desktop con el motor Linux activo. Desde la raíz del repositorio:
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+docker compose up -d postgres
+docker compose ps
+```
+
+Cambia la contraseña de ejemplo antes de arrancar. La base `workorder_intelligence` se crea en el primer inicio del volumen. Para detener el contenedor sin borrar los datos, usa `docker compose down`. El volumen es independiente del PostgreSQL compartido anterior en el puerto 5432; sus datos no se migran automáticamente. El proyecto se encuentra en fase de diseño y todavía no incluye la aplicación ejecutable.
+
 ## Configuración orientativa
 
 ```text
-ConnectionStrings__WorkOrder=Host=localhost;Port=5432;Database=workorder_intelligence;Username=workorder;Password=<local-secret>
+ConnectionStrings__WorkOrder=Host=localhost;Port=5434;Database=workorder_intelligence;Username=industrial_ai;Password=<local-secret>
 Anthropic__ApiKey=<secret>
 Anthropic__Model=<modelo-disponible-en-tu-cuenta>
 Anthropic__ApiVersion=2026-10-21
