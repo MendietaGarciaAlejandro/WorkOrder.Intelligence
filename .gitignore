@@ -13,3 +13,7 @@ appsettings.Development.json
 **/logs/**
 *.db
 *.bak
+
+# Python
+__pycache__/
+*.py[cod]
