@@ -49,7 +49,7 @@ def evaluar(puerto, claves, caso):
         "esperado": caso, "analisis": analisis, "estadoOrden": orden.get("estado"),
         "coincidencias": {
             "categoria": analisis.get("category") == caso["categoria"],
-            "prioridad": analisis.get("suggestedPriority") == caso["prioridad"],
+            "prioridad": None if caso.get("revision") == "pendiente" else analisis.get("suggestedPriority") == caso["prioridad"],
             "impacto": analisis.get("productionImpact") == caso["impacto"],
             "flujo": (estado == 200 and orden.get("estado") == "Borrador") if salida_esperada
             else (estado == 422 and bool(analisis) and not orden)
@@ -61,18 +61,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--puerto", type=int, default=5282)
     parser.add_argument("--salida", required=True, type=Path)
+    parser.add_argument("--dataset", type=Path, default=Path(__file__).resolve().parents[1] / "samples" / "evaluacion-p1.csv")
+    parser.add_argument("--max-casos", type=int)
+    parser.add_argument("--pausa", type=float, default=0)
     args = parser.parse_args()
+    if args.max_casos is not None and args.max_casos < 1:
+        parser.error("--max-casos debe ser positivo.")
+    if args.pausa < 0:
+        parser.error("--pausa no puede ser negativa.")
     claves = {"DEMO-METAL": os.environ["EVAL_CLAVE_METAL"], "DEMO-OTRO": os.environ["EVAL_CLAVE_OTRO"]}
-    conjunto = Path(__file__).resolve().parents[1] / "samples" / "evaluacion-p1.csv"
+    conjunto = args.dataset
     with conjunto.open(encoding="utf-8", newline="") as archivo:
         casos = list(csv.DictReader(archivo, delimiter=";"))
+    if args.max_casos is not None:
+        casos = casos[:args.max_casos]
     resultados = []
+    informe = {"datasetSha256": hashlib.sha256(conjunto.read_bytes()).hexdigest(), "resultados": resultados}
     for caso in casos:
         resultado = evaluar(args.puerto, claves, caso)
         resultados.append(resultado)
+        args.salida.write_text(json.dumps(informe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"Caso {caso['id']}: HTTP {resultado['http']}", flush=True)
-    informe = {"datasetSha256": hashlib.sha256(conjunto.read_bytes()).hexdigest(), "resultados": resultados}
-    args.salida.write_text(json.dumps(informe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if args.pausa:
+            time.sleep(args.pausa)
 
 
 if __name__ == "__main__":

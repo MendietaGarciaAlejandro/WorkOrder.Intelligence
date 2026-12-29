@@ -135,6 +135,7 @@ Activa `Anthropic__HerramientasHabilitadas=true` en la terminal de la API para l
 - [Plan de implementación](docs/07-plan-implementacion.md)
 - [System prompt](docs/prompts/system-prompt.md)
 - [Incidencias sintéticas](samples/incidents.json)
+- [Generación y uso de datos sintéticos](samples/README.md)
 
 ## Límites deliberados
 
