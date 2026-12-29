@@ -9,6 +9,7 @@ using WorkOrder.Api.Datos;
 var constructor = WebApplication.CreateBuilder(args);
 var cadena = constructor.Configuration.GetConnectionString("WorkOrder");
 constructor.Services.AddDbContext<BaseDatos>(opciones => opciones.UseNpgsql(cadena));
+constructor.Services.AddScoped<ConsultasAnalisis>();
 var analisisPorMinuto = Math.Clamp(constructor.Configuration.GetValue("Anthropic:AnalisisPorMinuto", 10), 1, 60);
 constructor.Services.AddSingleton(PartitionedRateLimiter.Create<string, string>(tenant =>
     RateLimitPartition.GetFixedWindowLimiter(tenant, _ => new FixedWindowRateLimiterOptions
@@ -77,7 +78,7 @@ api.MapGet("/avisos/{id:guid}", async (Guid id, HttpContext contexto, BaseDatos 
         {
             aviso.Modelo, aviso.TokensEntrada, aviso.TokensSalida, aviso.LatenciaMs,
             VersionPrompt = guardado?.VersionPrompt, CosteEstimadoUsd = guardado?.CosteEstimadoUsd
-        } });
+        }, Consultas = guardado?.Consultas ?? [] });
 });
 
 api.MapPost("/avisos/{id:guid}/analizar", async (Guid id, HttpContext contexto, BaseDatos db, IProveedorAnalisis proveedor,
@@ -99,13 +100,13 @@ api.MapPost("/avisos/{id:guid}/analizar", async (Guid id, HttpContext contexto, 
     }
 
     ResultadoAnalisis resultado;
-    try { resultado = await proveedor.AnalizarAsync(aviso.Descripcion, aviso.CodigoActivo, ct); }
+    try { resultado = await proveedor.AnalizarAsync(aviso.Descripcion, new(usuario.Tenant, usuario.Planta, aviso.CodigoActivo), ct); }
     catch (ErrorProveedor error) { return Results.Json(new { error = error.Message }, statusCode: error.Estado); }
     var analisis = resultado.Analisis;
     if (!analisis.EsValido()) return Results.UnprocessableEntity(new { error = "El análisis recibido no es válido." });
     var codigo = aviso.CodigoActivo ?? analisis.CodigoActivo;
     var activo = codigo is null ? null : await db.Activos.SingleOrDefaultAsync(x => x.Tenant == usuario.Tenant && x.Planta == usuario.Planta && x.Codigo == codigo, ct);
-    aviso.AnalisisJson = JsonSerializer.Serialize(new AnalisisGuardado(analisis, resultado.VersionPrompt, resultado.CosteEstimadoUsd));
+    aviso.AnalisisJson = JsonSerializer.Serialize(new AnalisisGuardado(analisis, resultado.VersionPrompt, resultado.CosteEstimadoUsd, resultado.Consultas));
     aviso.Modelo = resultado.Modelo;
     aviso.TokensEntrada = resultado.TokensEntrada;
     aviso.TokensSalida = resultado.TokensSalida;
@@ -114,7 +115,7 @@ api.MapPost("/avisos/{id:guid}/analizar", async (Guid id, HttpContext contexto, 
     {
         aviso.Estado = "Pendiente de identificar activo";
         await db.SaveChangesAsync(ct);
-        return Results.UnprocessableEntity(new { error = "Identifica un activo válido de tu planta.", analisis });
+        return Results.UnprocessableEntity(new { error = "Identifica un activo válido de tu planta.", analisis, resultado.Consultas });
     }
     var historial = await db.Ordenes.AsNoTracking().Where(x => x.Tenant == usuario.Tenant && x.Planta == usuario.Planta && x.ActivoId == activo.Id)
         .OrderByDescending(x => x.CreadoEn).Take(5).Select(x => new { x.Id, x.Resumen, x.Estado, x.CreadoEn }).ToListAsync(ct);
@@ -125,7 +126,7 @@ api.MapPost("/avisos/{id:guid}/analizar", async (Guid id, HttpContext contexto, 
     db.Auditorias.Add(new Auditoria { OrdenId = orden.Id, Accion = "Creación de borrador", Actor = usuario.Nombre, Fecha = DateTime.UtcNow });
     try { await db.SaveChangesAsync(ct); }
     catch (DbUpdateException) { return Results.Conflict(new { error = "No se pudo crear el borrador; comprueba si ya existe." }); }
-    return Results.Ok(new { analisis, orden, historial, requiereRevisionHumana = true });
+    return Results.Ok(new { analisis, orden, historial, resultado.Consultas, requiereRevisionHumana = true });
 });
 
 api.MapPut("/ordenes/{id:guid}", async (Guid id, EdicionOrden entrada, HttpContext contexto, BaseDatos db, CancellationToken ct) =>

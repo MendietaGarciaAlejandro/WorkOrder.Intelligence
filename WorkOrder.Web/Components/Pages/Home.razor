@@ -63,6 +63,16 @@
     @if (historial is null || historial.Count == 0) { <p>No hay órdenes anteriores.</p> }
     else { <ul>@foreach (var elemento in historial) { <li>@elemento?["resumen"] — @elemento?["estado"]</li> }</ul> }
 }
+@if (consultas is { Count: > 0 })
+{
+    <h2 class="mt-4">Consultas de Claude</h2>
+    <ul>
+        @foreach (var consulta in consultas)
+        {
+            <li><code>@(consulta?["herramienta"])</code> · @(consulta?["resultado"])</li>
+        }
+    </ul>
+}
 
 @code {
     private string? codigo;
@@ -78,6 +88,7 @@
     private Guid ordenId;
     private JsonNode? analisis;
     private JsonArray? historial;
+    private JsonArray? consultas;
 
     private string Lista(string propiedad) => analisis?[propiedad] is JsonArray lista ? string.Join(", ", lista.Select(x => x?.ToString())) : "";
     private static string Traducir(string? valor) => valor switch
@@ -98,7 +109,7 @@
             var datos = await Leer(respuesta);
             if (respuesta.IsSuccessStatusCode && Guid.TryParse(datos?["id"]?.ToString(), out var id))
             {
-                avisoId = id; identificador = id.ToString(); ordenId = Guid.Empty; analisis = null; historial = null; mensaje = "Aviso guardado.";
+                avisoId = id; identificador = id.ToString(); ordenId = Guid.Empty; analisis = null; historial = null; consultas = null; mensaje = "Aviso guardado.";
             }
         }
         catch (HttpRequestException) { mensaje = "No se puede conectar con la API."; }
@@ -116,6 +127,7 @@
             if (!respuesta.IsSuccessStatusCode) return;
             avisoId = id; descripcion = datos?["descripcion"]?.ToString() ?? ""; codigo = datos?["codigoActivo"]?.ToString();
             analisis = datos?["analisis"]; historial = datos?["historial"] as JsonArray;
+            consultas = datos?["consultas"] as JsonArray;
             ordenId = Guid.TryParse(datos?["orden"]?["id"]?.ToString(), out var orden) ? orden : Guid.Empty;
             resumen = datos?["orden"]?["resumen"]?.ToString() ?? "";
             prioridad = datos?["orden"]?["prioridad"]?.ToString() ?? "unknown";
@@ -134,6 +146,7 @@
             using var respuesta = await Clientes.CreateClient("api").PostAsync($"api/avisos/{avisoId}/analizar", null);
             var datos = await Leer(respuesta);
             analisis = datos?["analisis"];
+            consultas = datos?["consultas"] as JsonArray;
             if (respuesta.IsSuccessStatusCode && Guid.TryParse(datos?["orden"]?["id"]?.ToString(), out var id))
             {
                 ordenId = id; estadoOrden = "Borrador"; resumen = datos?["orden"]?["resumen"]?.ToString() ?? "";

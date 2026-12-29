@@ -27,13 +27,12 @@ No se envía el catálogo completo de clientes ni historiales innecesarios. Los 
 
 Este patrón no necesita que el modelo ejecute herramientas. Es suficiente para un MVP útil.
 
-## 4. Tool Use — extensión P1
+## 4. Tool Use — extensión P2
 
-Si queda tiempo, demostrar llamadas de solo lectura mediante herramientas explícitamente permitidas:
+Con `Anthropic__HerramientasHabilitadas=true` y un código de activo explícito, Claude dispone de dos consultas de solo lectura:
 
 - `get_asset_details(asset_code)` — consulta un activo dentro del tenant/plant autenticado.
-- `get_recent_work_orders(asset_code, limit)` — devuelve hasta cinco órdenes recientes del activo autorizado.
-- `get_active_work_orders(asset_code)` — devuelve órdenes activas del mismo activo.
+- `get_recent_work_orders(asset_code)` — devuelve la fecha y el estado de hasta cinco órdenes recientes del activo autorizado.
 
 Requisitos:
 
@@ -47,7 +46,7 @@ Requisitos:
 - Las herramientas son de solo lectura.
 - No exponer `execute_sql`, `create_work_order`, `approve_work_order`, shell ni herramientas genéricas.
 
-El modelo solicita una herramienta; no la ejecuta. El backend valida y ejecuta el método autorizado y devuelve solo el resultado necesario.
+El catálogo devuelve solo código y nombre. El backend comprueba que el argumento coincide con el código del aviso y que existe en el tenant y la planta autenticados. Admite dos rondas de hasta dos consultas cada una. La API y la interfaz muestran el resultado mínimo que recibió el modelo. Consulta el [protocolo de herramientas de Claude](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works).
 
 ## 5. Structured Outputs no significa verdad
 

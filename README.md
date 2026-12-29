@@ -88,6 +88,7 @@ Anthropic__MaxTokens=1200
 Anthropic__TimeoutSeconds=45
 Anthropic__AnalisisPorMinuto=10
 Anthropic__Habilitado=true
+Anthropic__HerramientasHabilitadas=false
 Pricing__InputUsdPerMillion=<precio-vigente>
 Pricing__OutputUsdPerMillion=<precio-vigente>
 ```
@@ -96,7 +97,9 @@ La versión de API y el modelo son configurables: verificar los valores vigentes
 
 `Anthropic__TimeoutSeconds` fija el plazo total de la llamada, incluido el posible reintento. La API reintenta una vez ante un 429 o un 5xx y respeta `Retry-After` cuando cabe en ese plazo. Si el proveedor agota el plazo, la API devuelve un 504.
 
-La cuota local cuenta solicitudes de análisis por tenant y por ventana de un minuto en cada instancia de la API. Un análisis puede generar hasta dos llamadas por el reintento. El límite configurable de salida admite hasta 4096 tokens y los avisos admiten hasta 4000 caracteres. Pon `Anthropic__Habilitado=false` para desactivar las llamadas. La consulta del aviso devuelve el modelo, la versión del prompt, los tokens, la latencia y el coste estimado. El coste requiere ambas tarifas en USD por millón de tokens y el uso informado por el proveedor.
+La cuota local cuenta solicitudes de análisis por tenant y por ventana de un minuto en cada instancia de la API. El límite configurable de salida admite hasta 4096 tokens por llamada y los avisos admiten hasta 4000 caracteres. Pon `Anthropic__Habilitado=false` para desactivar las llamadas. La consulta del aviso devuelve el modelo, la versión del prompt, los tokens, la latencia y el coste estimado. El coste requiere ambas tarifas en USD por millón de tokens y el uso informado por el proveedor.
+
+Activa `Anthropic__HerramientasHabilitadas=true` en la terminal de la API para la demo de P2. Registra un aviso ficticio con un código explícito, por ejemplo `PH-03`. Claude puede consultar el catálogo y el historial de ese activo en hasta dos rondas de herramientas. Cada intercambio admite como máximo un reintento y el análisis completo comparte el plazo configurado. La interfaz muestra el nombre y el resultado mínimo de cada consulta. Las consultas son de solo lectura y las órdenes siguen requiriendo aprobación humana.
 
 ## Flujo principal
 

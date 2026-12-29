@@ -32,3 +32,9 @@ La API creó 22 borradores, retuvo los tres avisos sin activo autorizado y no ap
 Las prioridades requieren calibración. En el caso 02, la parada de la bomba recibió prioridad alta frente a urgente en la referencia. En el caso 13, los informes contradictorios produjeron prioridad sin determinar, aunque la referencia era alta. Conviene acordar una rúbrica operativa antes de ajustar el prompt o usar estas sugerencias para ordenar el trabajo.
 
 En la revisión manual, los casos 04, 10, 16, 18, 20, 21, 22 y 25 no pidieron de forma directa el dato faltante de referencia o un equivalente. En el caso 09 el resumen declaró inválido el código antes de la validación del catálogo. En el 18 atribuyó la reducción del ritmo al ventilador, aunque el aviso solo reportaba ambos hechos. En el 12 pidió confirmar el impacto en producción pese a que el aviso indicaba un ritmo habitual.
+
+## Verificación de P2
+
+Pasaron 12 pruebas de integración con PostgreSQL 17 y Claude simulado. Las pruebas nuevas cubren el aislamiento del catálogo, el rechazo de argumentos ajenos al aviso, las herramientas desconocidas, el límite de rondas y los datos mínimos devueltos.
+
+Con Claude Haiku 5.5 real y el prompt `triaje-2-herramientas`, un aviso ficticio sobre PH-03 usó las dos consultas. Claude recibió el código y el nombre del activo y las fechas y estados de cinco órdenes ficticias. La API persistió la trazabilidad y creó un borrador de categoría hidráulica pendiente de revisión humana. Registró 3047 tokens de entrada, 834 de salida y 6621 ms de latencia.

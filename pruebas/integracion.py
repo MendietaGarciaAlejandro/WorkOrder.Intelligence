@@ -30,6 +30,7 @@ class ProveedorSimulado(BaseHTTPRequestHandler):
     estados = []
     reintentar_tras = None
     demora = 0
+    llamadas = []
 
     def do_POST(self):
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
@@ -47,7 +48,9 @@ class ProveedorSimulado(BaseHTTPRequestHandler):
         self.solicitudes.append(cuerpo)
         if self.demora:
             time.sleep(self.demora)
-        contenido = json.dumps({"content": [{"type": "text", "text": json.dumps(self.respuesta)}],
+        bloques = self.llamadas.pop(0) if self.llamadas else None
+        contenido = json.dumps({"content": bloques or [{"type": "text", "text": json.dumps(self.respuesta)}],
+                                "stop_reason": "tool_use" if bloques else "end_turn",
                                 "usage": {"input_tokens": 400, "output_tokens": 200}}).encode()
         self.send_response(self.estados.pop(0) if self.estados else self.estado)
         if self.reintentar_tras is not None:
@@ -98,7 +101,7 @@ class Integracion(unittest.TestCase):
             "Anthropic__ApiKey": "simulada", "Anthropic__Model": "simulado",
             "Anthropic__ApiVersion": "2026-10-21", "Anthropic__DireccionPruebas": "http://127.0.0.1:55829/",
             "Anthropic__TimeoutSeconds": "3", "Anthropic__AnalisisPorMinuto": "30",
-            "Anthropic__MaxTokens": "9000", "Anthropic__Habilitado": "true",
+            "Anthropic__MaxTokens": "9000", "Anthropic__Habilitado": "true", "Anthropic__HerramientasHabilitadas": "true",
             "Pricing__InputUsdPerMillion": "1", "Pricing__OutputUsdPerMillion": "2",
             "Demo__Usuarios__limite__Clave": "limite", "Demo__Usuarios__limite__Tenant": "DEMO-LIMITE",
             "Demo__Usuarios__limite__Planta": "TEST", "Demo__Usuarios__limite__Rol": "Tecnico"
@@ -130,6 +133,7 @@ class Integracion(unittest.TestCase):
         ProveedorSimulado.estados = []
         ProveedorSimulado.reintentar_tras = None
         ProveedorSimulado.demora = 0
+        ProveedorSimulado.llamadas = []
         ProveedorSimulado.solicitudes.clear()
 
     def nuevo_aviso(self, codigo="PH-03"):
@@ -159,7 +163,7 @@ class Integracion(unittest.TestCase):
         estado, consulta = solicitar("GET", f"/api/avisos/{aviso}")
         self.assertEqual("Aprobada", consulta["orden"]["estado"])
         self.assertEqual("Revisión solicitada", consulta["orden"]["resumen"])
-        self.assertEqual("triaje-1", consulta["trazabilidad"]["versionPrompt"])
+        self.assertEqual("triaje-2-herramientas", consulta["trazabilidad"]["versionPrompt"])
         self.assertEqual(0.0008, consulta["trazabilidad"]["costeEstimadoUsd"])
         siguiente = self.nuevo_aviso()
         historial = solicitar("POST", f"/api/avisos/{siguiente}/analizar")[1]["historial"]
@@ -227,6 +231,55 @@ class Integracion(unittest.TestCase):
         aviso = self.nuevo_aviso()
         ProveedorSimulado.respuesta = dict(RESPUESTA, suggestedPriority="inventada")
         self.assertEqual(422, solicitar("POST", f"/api/avisos/{aviso}/analizar")[0])
+        self.assertIsNone(solicitar("GET", f"/api/avisos/{aviso}")[1]["orden"])
+
+    @staticmethod
+    def llamada(nombre, id="tool_1", **argumentos):
+        return {"type": "tool_use", "name": nombre, "id": id, "input": argumentos}
+
+    def test_herramientas_devuelven_datos_minimos_y_trazabilidad(self):
+        for _ in range(6):
+            previo = self.nuevo_aviso()
+            self.assertEqual(200, solicitar("POST", f"/api/avisos/{previo}/analizar")[0])
+        aviso = self.nuevo_aviso()
+        ProveedorSimulado.llamadas = [[self.llamada("get_asset_details", asset_code="PH-03"),
+                                      self.llamada("get_recent_work_orders", "tool_2", asset_code="PH-03")]]
+        estado, resultado = solicitar("POST", f"/api/avisos/{aviso}/analizar")
+        self.assertEqual(200, estado)
+        enviados = ProveedorSimulado.solicitudes[-1]["messages"][-1]["content"]
+        self.assertEqual("tool_1", enviados[0]["tool_use_id"])
+        self.assertEqual({"Codigo": "PH-03", "Nombre": "Prensa hidráulica"}, json.loads(enviados[0]["content"]))
+        historial = json.loads(enviados[1]["content"])["ordenes"]
+        self.assertEqual(5, len(historial))
+        self.assertEqual({"Estado", "Fecha"}, set(historial[0]))
+        consulta = solicitar("GET", f"/api/avisos/{aviso}")[1]
+        self.assertEqual(resultado["consultas"], consulta["consultas"])
+        self.assertEqual(800, consulta["trazabilidad"]["tokensEntrada"])
+        self.assertEqual(400, consulta["trazabilidad"]["tokensSalida"])
+
+    def test_herramientas_rechazan_entrada_fuera_de_alcance(self):
+        for codigo, nombre, argumentos in [
+            ("CA-02", "get_asset_details", {"asset_code": "CA-02"}),
+            ("PH-03", "get_asset_details", {"asset_code": "PH-03", "tenant": "DEMO-METAL"}),
+            ("PH-03", "get_recent_work_orders", {"asset_code": "B-104"}),
+            ("PH-03", "herramienta_desconocida", {"asset_code": "PH-03"}),
+        ]:
+            with self.subTest(nombre=nombre, argumentos=argumentos):
+                estado, alta = solicitar("POST", "/api/avisos",
+                                         {"codigoActivo": codigo, "descripcion": "Equipo ficticio"}, "otro")
+                self.assertEqual(201, estado)
+                ProveedorSimulado.llamadas = [[self.llamada(nombre, **argumentos)]]
+                solicitar("POST", f'/api/avisos/{alta["id"]}/analizar', clave="otro")
+                enviado = ProveedorSimulado.solicitudes[-1]["messages"][-1]["content"][0]
+                self.assertTrue(enviado["is_error"])
+                self.assertEqual({"error"}, set(json.loads(enviado["content"])))
+
+    def test_herramientas_limitan_las_rondas(self):
+        aviso = self.nuevo_aviso()
+        ProveedorSimulado.llamadas = [[self.llamada("get_asset_details", f"tool_{i}", asset_code="PH-03")]
+                                      for i in range(3)]
+        self.assertEqual(422, solicitar("POST", f"/api/avisos/{aviso}/analizar")[0])
+        self.assertEqual(3, len(ProveedorSimulado.solicitudes))
         self.assertIsNone(solicitar("GET", f"/api/avisos/{aviso}")[1]["orden"])
 
     def test_rechazo_y_validacion(self):
