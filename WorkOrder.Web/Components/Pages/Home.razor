@@ -4,77 +4,113 @@
 @using System.Text.Json.Nodes
 @inject IHttpClientFactory Clientes
 
-<PageTitle>Inicio | WorkOrder Intelligence</PageTitle>
-<h1>Registro de avisos</h1>
-<p>Utiliza datos ficticios. El análisis es una sugerencia y requiere revisión humana.</p>
+<PageTitle>Avisos de mantenimiento | WorkOrder Intelligence</PageTitle>
+<header class="cabecera-pagina">
+    <div><p class="sobre-titulo">GESTIÓN DE MANTENIMIENTO</p>
+    <h1>Avisos de mantenimiento</h1>
+    <p class="descripcion-pagina">Registra una incidencia y prepara una orden para su revisión.</p></div>
+    <span class="etiqueta-revision">Revisión humana requerida</span>
+</header>
 
-<label for="codigo">Código del activo (opcional)</label>
-<input id="codigo" class="form-control mb-2" @bind="codigo" maxlength="80" />
-<label for="descripcion">Descripción del aviso</label>
-<textarea id="descripcion" class="form-control mb-2" @bind="descripcion" maxlength="4000" rows="4"></textarea>
-<button class="btn btn-primary" @onclick="Registrar" disabled="@ocupado">Registrar aviso</button>
+<div class="rejilla-trabajo">
+<div class="columna-principal">
+<section class="panel panel-registro" id="registro">
+<div class="panel-cabecera"><div><p class="numero-seccion">REGISTRO</p><h2>Nuevo aviso</h2></div><span class="distintivo">Datos ficticios</span></div>
+<p class="texto-secundario">Describe los síntomas y el impacto observado en la producción.</p>
 
-<h2 class="mt-4">Consultar un aviso guardado</h2>
-<label for="identificador">Identificador del aviso</label>
-<input id="identificador" class="form-control mb-2" @bind="identificador" />
-<button class="btn btn-outline-primary" @onclick="Consultar" disabled="@ocupado">Consultar</button>
+<label class="etiqueta-campo" for="codigo">Código del activo <span>Opcional</span></label>
+<input id="codigo" class="campo campo-codigo" @bind="codigo" maxlength="80" placeholder="Ej. PH-03" />
+<label class="etiqueta-campo" for="descripcion">Descripción de la incidencia</label>
+<textarea id="descripcion" class="campo campo-descripcion" @bind="descripcion" maxlength="4000" rows="4" placeholder="Describe qué sucede, desde cuándo y cómo afecta a la producción."></textarea>
+<div class="acciones-registro"><span>Máximo 4.000 caracteres</span><button class="boton-principal" @onclick="Registrar" disabled="@ocupado">Registrar aviso <span>→</span></button></div>
+</section>
 
 @if (avisoId != Guid.Empty)
 {
-    <p class="mt-3">Aviso registrado: @avisoId</p>
+    <section class="panel panel-estado"><div><span class="numero-seccion">AVISO REGISTRADO</span><p class="identificador">@avisoId</p></div>
     @if (ordenId == Guid.Empty)
     {
-        <button class="btn btn-secondary" @onclick="Analizar" disabled="@ocupado">Analizar aviso</button>
+        <button class="boton-principal" @onclick="Analizar" disabled="@ocupado">@(ocupado ? "Analizando…" : "Analizar aviso") <span>→</span></button>
     }
+    </section>
 }
 @if (!string.IsNullOrEmpty(mensaje))
 {
-    <p class="mt-3" role="status">@mensaje</p>
+    <p class="mensaje-estado" role="status">@mensaje</p>
 }
+<section class="panel panel-resultado">
+<div class="panel-cabecera"><div><p class="numero-seccion">TRIAJE</p><h2>Análisis del aviso</h2></div><span class="distintivo">Sugerencia</span></div>
 @if (analisis is not null)
 {
-    <h2 class="mt-4">Análisis sugerido</h2>
-    <p>Categoría: @Traducir(analisis["category"]?.ToString()) · Prioridad: @Traducir(analisis["suggestedPriority"]?.ToString()) · Impacto: @Traducir(analisis["productionImpact"]?.ToString())</p>
-    <p>Síntomas: @Lista("symptoms")</p>
-    <p>Observaciones: @Lista("observations")</p>
-    <p>Información faltante: @Lista("missingInformation")</p>
+    <div class="clasificacion">
+        <div><span>Categoría</span><strong>@Traducir(analisis["category"]?.ToString())</strong></div>
+        <div><span>Prioridad sugerida</span><strong>@Traducir(analisis["suggestedPriority"]?.ToString())</strong></div>
+        <div><span>Impacto en producción</span><strong>@Traducir(analisis["productionImpact"]?.ToString())</strong></div>
+    </div>
+    <div class="detalle-analisis"><h3>Resumen</h3><p>@analisis["summary"]</p></div>
+    <div class="detalle-analisis"><h3>Síntomas identificados</h3><p>@Lista("symptoms")</p></div>
+    <div class="detalle-analisis"><h3>Observaciones</h3><p>@Lista("observations")</p></div>
+    <div class="detalle-analisis detalle-faltante"><h3>Información por completar</h3><p>@Lista("missingInformation")</p></div>
 }
+else { <div class="estado-vacio"><span aria-hidden="true">▤</span><strong>El análisis aparecerá aquí</strong><p>Registra un aviso y solicita su análisis.</p></div> }
+</section>
 @if (ordenId != Guid.Empty)
 {
-    <h2 class="mt-4">Orden: @estadoOrden</h2>
+    <section class="panel panel-orden" id="orden"><div class="panel-cabecera"><div><p class="numero-seccion">ORDEN DE TRABAJO</p><h2>Revisión de la orden</h2></div><span class="distintivo">@estadoOrden</span></div>
     @if (estadoOrden == "Borrador")
     {
-    <label for="resumen">Resumen</label>
-    <textarea id="resumen" class="form-control mb-2" @bind="resumen" maxlength="1000"></textarea>
-    <label for="prioridad">Prioridad sugerida</label>
-    <select id="prioridad" class="form-select mb-2" @bind="prioridad">
+    <p class="texto-secundario">Comprueba los datos y guarda cualquier cambio antes de tomar una decisión.</p>
+    <label class="etiqueta-campo" for="resumen">Resumen</label>
+    <textarea id="resumen" class="campo" rows="3" @bind="resumen" maxlength="1000"></textarea>
+    <label class="etiqueta-campo" for="prioridad">Prioridad</label>
+    <select id="prioridad" class="campo campo-codigo" @bind="prioridad">
         <option value="unknown">Sin determinar</option><option value="low">Baja</option>
         <option value="medium">Media</option><option value="high">Alta</option><option value="urgent">Urgente</option>
     </select>
-    <button class="btn btn-outline-primary" @onclick="Guardar" disabled="@ocupado">Guardar cambios</button>
-    <p>Guarda los cambios antes de aprobar o rechazar.</p>
-    <button class="btn btn-success" @onclick='() => Decidir("aprobar")' disabled="@ocupado">Aprobar</button>
-    <label class="mt-2" for="motivo">Motivo del rechazo</label>
-    <input id="motivo" class="form-control mb-2" @bind="motivo" maxlength="1000" />
-    <button class="btn btn-outline-danger" @onclick='() => Decidir("rechazar")' disabled="@ocupado">Rechazar</button>
+    <div class="acciones-orden"><button class="boton-secundario" @onclick="Guardar" disabled="@ocupado">Guardar cambios</button>
+    <button class="boton-principal" @onclick='() => Decidir("aprobar")' disabled="@ocupado">Aprobar orden</button></div>
+    <div class="separador-orden"><label class="etiqueta-campo" for="motivo">Motivo del rechazo</label>
+    <div class="fila-consulta"><input id="motivo" class="campo" @bind="motivo" maxlength="1000" placeholder="Indica el motivo si rechazas la orden" />
+    <button class="boton-rechazo" @onclick='() => Decidir("rechazar")' disabled="@ocupado">Rechazar</button></div></div>
     }
     else { <p>@resumen · Prioridad: @Traducir(prioridad)</p> }
-    <h3 class="mt-3">Historial del activo</h3>
+    <div class="historial"><h3>Historial del activo</h3>
     @if (historial is null || historial.Count == 0) { <p>No hay órdenes anteriores.</p> }
-    else { <ul>@foreach (var elemento in historial) { <li>@elemento?["resumen"] — @elemento?["estado"]</li> }</ul> }
+    else { <ul>@foreach (var elemento in historial) { <li><span>@elemento?["resumen"]</span><span class="estado-historial">@elemento?["estado"]</span></li> }</ul> }</div>
+    </section>
 }
 @if (consultas is { Count: > 0 })
 {
-    <h2 class="mt-4">Consultas de Claude</h2>
-    <ul>
+    <section class="panel panel-consultas"><p class="numero-seccion">TRAZABILIDAD</p><h2>Consultas realizadas</h2><ul>
         @foreach (var consulta in consultas)
         {
             <li><code>@(consulta?["herramienta"])</code> · @(consulta?["resultado"])</li>
         }
-    </ul>
+    </ul></section>
 }
+</div>
+<aside class="columna-lateral">
+    <section class="panel panel-consulta" id="consulta">
+        <p class="numero-seccion">SEGUIMIENTO</p><h2>Consultar aviso</h2>
+        <p class="texto-secundario">Recupera un aviso guardado mediante su identificador.</p>
+        <label class="etiqueta-campo" for="identificador">Identificador del aviso</label>
+        <input id="identificador" class="campo" @bind="identificador" placeholder="Introduce el identificador" />
+        <button class="boton-secundario boton-ancho" @onclick="Consultar" disabled="@ocupado">Consultar aviso</button>
+    </section>
+    <section class="panel panel-guia">
+        <p class="numero-seccion">FLUJO DE TRABAJO</p><h2>Del aviso a la orden</h2>
+        <div class="paso"><span>01</span><div><strong>Registra la incidencia</strong><p>Incluye los síntomas observados y el activo, si lo conoces.</p></div></div>
+        <div class="paso"><span>02</span><div><strong>Analiza el aviso</strong><p>Consulta la clasificación sugerida y la información pendiente.</p></div></div>
+        <div class="paso"><span>03</span><div><strong>Revisa la orden</strong><p>Comprueba el borrador antes de aprobarlo o rechazarlo.</p></div></div>
+    </section>
+    <p class="nota-uso">Las sugerencias deben ser revisadas por una persona antes de tomar una decisión.</p>
+</aside>
+</div>
 
 @code {
+    [SupplyParameterFromQuery(Name = "aviso")]
+    public string? AvisoConsultado { get; set; }
+
     private string? codigo;
     private string descripcion = "";
     private string resumen = "";
@@ -89,6 +125,15 @@
     private JsonNode? analisis;
     private JsonArray? historial;
     private JsonArray? consultas;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(AvisoConsultado))
+        {
+            identificador = AvisoConsultado;
+            await Consultar();
+        }
+    }
 
     private string Lista(string propiedad) => analisis?[propiedad] is JsonArray lista ? string.Join(", ", lista.Select(x => x?.ToString())) : "";
     private static string Traducir(string? valor) => valor switch

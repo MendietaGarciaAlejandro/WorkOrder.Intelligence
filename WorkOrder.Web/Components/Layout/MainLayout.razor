@@ -1,11 +1,17 @@
 @inherits LayoutComponentBase
 
-<div class="page">
-    <div class="sidebar"><NavMenu /></div>
-    <main><article class="content px-4">@Body</article></main>
+<div class="aplicacion">
+    <aside class="barra-lateral" aria-label="Navegación principal"><NavMenu /></aside>
+    <main class="area-principal">
+        <header class="barra-superior">
+            <span>Espacio de trabajo <span class="separador">/</span> Avisos de mantenimiento</span>
+            <span class="etiqueta-entorno"><span class="punto"></span> Entorno de demostración</span>
+        </header>
+        <div class="contenido-principal">@Body</div>
+    </main>
 </div>
 <div id="blazor-error-ui" data-nosnippet>
-    Se ha producido un error inesperado.
+    Se ha producido un error en la aplicación.
     <a href="." class="reload">Recargar</a>
     <span class="dismiss">×</span>
 </div>

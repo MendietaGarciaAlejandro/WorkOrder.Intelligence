@@ -4,6 +4,16 @@
 
 La aplicación transforma una descripción libre de una incidencia en datos estructurados, valida los datos contra el catálogo de activos, consulta historial mediante el backend y prepara un borrador de orden de trabajo. Una persona revisa, modifica y aprueba el borrador.
 
+## Interfaz
+
+Registro de avisos y consulta de incidencias guardadas:
+
+![Registro de un aviso de mantenimiento](docs/capturas/workorder-registro.png)
+
+Análisis de un aviso ficticio con Claude y revisión del borrador:
+
+![Análisis de un aviso y revisión de una orden de trabajo](docs/capturas/workorder-analisis.png)
+
 ## Objetivo del MVP
 
 Demostrar que un LLM externo puede extraer y clasificar información empresarial con Structured Outputs, mientras ASP.NET Core conserva el control de validación, autorización, persistencia, auditoría y aprobación.
